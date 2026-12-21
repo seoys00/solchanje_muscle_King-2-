@@ -169,6 +169,7 @@
       border: 1px solid #cbd5e1;
       border-radius: 10px;
       font-size: 0.94rem;
+      transition: background 0.25s ease;
     }
 
     .alert-box {
@@ -291,7 +292,6 @@
       background: #0f172a;
       margin-bottom: 10px;
     }
-    /* QR 인식 완료 경로/원문 로그 창 숨김 */
     #modalQrLog { display: none; }
   </style>
 </head>
@@ -479,7 +479,7 @@
 
   <script>
     const APPS_SCRIPT_URL = '';
-    const STORAGE_KEY = 'solchanje_16th_muscle_king_final';
+    const STORAGE_KEY = 'solchanje_16th_muscle_king_final_v2';
     const SCRIPT_URL_KEY = 'solchanje_apps_script_url';
 
     let records = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
@@ -601,24 +601,61 @@
       onModalQrDecoded(text);
     }
 
-    function applyQrText(text) {
-      const normalized = String(text).replace(/[|;\r\n]+/g, '&');
+    function applyQrText(rawText) {
+      const text = String(rawText || '').trim();
+      if (!text) return;
+
       let w = null, lbm = null, muscle = null;
+
+      if (text.startsWith('{') && text.endsWith('}')) {
+        try {
+          const obj = JSON.parse(text);
+          w = obj.weight ?? obj.WT ?? obj.wt ?? obj.체중 ?? null;
+          lbm = obj.ffm ?? obj.FFM ?? obj.lbm ?? obj.LBM ?? obj.제지방 ?? obj.제지방량 ?? null;
+          muscle = obj.smm ?? obj.SMM ?? obj.slm ?? obj.SLM ?? obj.muscle ?? obj.근육량 ?? obj.골격근량 ?? null;
+        } catch (_) {}
+      }
+
+      const normalized = text.replace(/[|;\r\n\t]+/g, '&');
       try {
         const queryPart = normalized.includes('?') ? normalized.split('?')[1] : normalized;
         const p = new URLSearchParams(queryPart);
-        w = p.get('WT') || p.get('wt') || p.get('weight') || p.get('W');
-        lbm = p.get('FFM') || p.get('LBM') || p.get('ffm') || p.get('lbm');
-        muscle = p.get('SMM') || p.get('SLM') || p.get('muscle');
+        w = w ?? p.get('WT') ?? p.get('wt') ?? p.get('weight') ?? p.get('W');
+        lbm = lbm ?? p.get('FFM') ?? p.get('LBM') ?? p.get('ffm') ?? p.get('lbm') ?? p.get('SLM');
+        muscle = muscle ?? p.get('SMM') ?? p.get('SLM') ?? p.get('smm') ?? p.get('muscle');
       } catch (_) {}
-      if (!w) w = (normalized.match(/(?:WT|Weight|체중)\s*[:=]\s*([0-9.]+)/i) || [])[1] || null;
-      if (!lbm) lbm = (normalized.match(/(?:FFM|LBM|제지방)\s*[:=]\s*([0-9.]+)/i) || [])[1] || null;
-      if (!muscle) muscle = (normalized.match(/(?:SMM|SLM|골격근|근육량)\s*[:=]\s*([0-9.]+)/i) || [])[1] || null;
-      if (w) document.getElementById('inWeight').value = w;
-      if (lbm) document.getElementById('inLbm').value = lbm;
-      if (muscle) document.getElementById('inMuscle').value = muscle;
+
+      const pickNum = (patterns) => {
+        for (const re of patterns) {
+          const m = normalized.match(re);
+          if (m && !Number.isNaN(parseFloat(m[1]))) return parseFloat(m[1]).toFixed(1);
+        }
+        return null;
+      };
+
+      if (w == null) w = pickNum([/(?:WT|Weight|체중)\s*[:=∕/]\s*([0-9]+(?:\.[0-9]+)?)/i]);
+      if (lbm == null) lbm = pickNum([/(?:FFM|LBM|제지방량?|제지방)\s*[:=∕/]\s*([0-9]+(?:\.[0-9]+)?)/i]);
+      if (muscle == null) muscle = pickNum([/(?:SMM|SLM|골격근량?|근육량?|근육)\s*[:=∕/]\s*([0-9]+(?:\.[0-9]+)?)/i]);
+
+      const setField = (id, val) => {
+        const el = document.getElementById(id);
+        if (!el || val == null || val === '') return;
+        el.value = String(val).replace(/[^0-9.]/g, '');
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.style.background = '#eff6ff';
+        setTimeout(() => { el.style.background = ''; }, 900);
+      };
+
+      setField('inWeight', w);
+      setField('inLbm', lbm);
+      setField('inMuscle', muscle);
+
       const nameEl = document.getElementById('inName');
-      if (nameEl && !nameEl.value) nameEl.focus();
+      if (nameEl && !nameEl.value.trim()) nameEl.focus();
+
+      if (w == null && lbm == null && muscle == null) {
+        alert('QR에 체중·제지방·근육 숫자가 없어 자동 입력되지 않았습니다. 결과지 QR이 조회용 링크인지 확인해 주세요.');
+      }
     }
 
     function computeMetrics(weight, lbm, muscle) {
